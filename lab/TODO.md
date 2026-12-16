@@ -31,6 +31,11 @@ On 2026-12-16, after `eaf4604`. Check `git status` to see whether they are pushe
 - B3, a `gpu-operator` ChartProfile next to the Fleet profile of the same name. A cluster's Fleet
   profiles now count for its ChartProfiles' `requires` and `conflicts`. Not run on a GPU.
 - A fix: a Harvester without a `url` crashed profile resolution.
+- Fixes from a `/code-review` of the whole branch: `keycloak` made its Secrets and volume after a
+  release that waits for them; `lab reap` could break a running `up`, counted the ttl from a
+  `preview`, and stopped at the first bad lab; `destroy --check` exited 1 for an unreachable
+  Harvester; quotes in Keycloak passwords broke the realm; `rancherUrl` without `clientSecret`
+  passed; the UI had no `ttl` field (built, not looked at in a browser).
 - This file.
 
 ## 4. How to work here

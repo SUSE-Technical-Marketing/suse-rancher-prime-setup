@@ -72,6 +72,14 @@ describe("site backends", () => {
         expect(result.unknown).toEqual(["hv: couldn't check images (HTTP 403)"]);
     });
 
+    it("reports a Harvester whose API stops answering as unknown", async () => {
+        const fake = new FakeHarvester();
+        fake.k8s = async () => { throw new TypeError("fetch failed"); };
+        const result = await findLeftovers(siteBackends, lab("demo"), { sessions: [session(fake)], aws: [] });
+        expect(result.found).toEqual([]);
+        expect(result.unknown).toEqual(["hv: couldn't check (fetch failed)"]);
+    });
+
     it("doesn't touch a kind of site the lab has none of", async () => {
         const fake = new FakeHarvester();
         // No AWS site and no keys: asking AWS would fail; the lab has none, so nobody asks.

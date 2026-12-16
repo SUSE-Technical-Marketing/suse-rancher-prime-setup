@@ -90,6 +90,8 @@ export interface RenderedObject {
     object: Record<string, unknown>;
     /** Wait for the API server to admit it first (a webhook). */
     admitted?: boolean;
+    /** Made before the profile's chart. */
+    before?: boolean;
     /** Its names in the lab's state before: kept, not replaced. */
     aliases?: string[];
     wait?: { condition: string; timeout: TimeoutName };

@@ -1,5 +1,5 @@
 // A lab with a `ttl` is meant to live that long from when it was first created (the stack's
-// `lab:createdAt`, set by the first `up` and kept). `lab reap` destroys the labs past it.
+// `lab:createdAt`, set by the first `up` that creates something and kept). `lab reap` destroys the labs past it.
 
 export interface Expiry {
     /** When the lab expires; undefined for a lab without a ttl. */
@@ -23,11 +23,13 @@ export function relative(at: Date, now = new Date()): string {
     return at.getTime() <= now.getTime() ? `${text} ago` : `in ${text}`;
 }
 
-export type ReapDecision = "expired" | "alive" | "no-ttl" | "no-lab";
+export type ReapDecision = "expired" | "alive" | "no-ttl" | "no-lab" | "unknown-age";
 
-/** What `lab reap` does with a lab: `createdAt` is undefined when the lab has no stack. */
-export function reapDecision(ttlSeconds: number | undefined, stackExists: boolean, createdAt: string | undefined, now = new Date()): ReapDecision {
+/** What `lab reap` does with a lab: `deployed` says whether anything of it exists. */
+export function reapDecision(ttlSeconds: number | undefined, deployed: boolean, createdAt: string | undefined, now = new Date()): ReapDecision {
     if (!ttlSeconds) return "no-ttl";
-    if (!stackExists) return "no-lab";
-    return expiryOf(createdAt, ttlSeconds, now).expired ? "expired" : "alive";
+    if (!deployed) return "no-lab";
+    const { at, expired } = expiryOf(createdAt, ttlSeconds, now);
+    if (!at) return "unknown-age";
+    return expired ? "expired" : "alive";
 }

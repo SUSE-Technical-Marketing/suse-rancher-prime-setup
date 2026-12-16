@@ -53,6 +53,20 @@ export async function openSessions(lab: ResolvedLab, secrets: Record<string, Res
     return sessions;
 }
 
+/** A login per Harvester that can be reached; for the others, why not (for a check that goes on without them). */
+export async function openReachable(lab: ResolvedLab, secrets: Record<string, ResolvedSecret>): Promise<{ sessions: HarvesterSession[]; unreachable: string[] }> {
+    const sessions: HarvesterSession[] = [];
+    const unreachable: string[] = [];
+    for (const h of lab.harvesters) {
+        try {
+            sessions.push(...await openSessions(lab, secrets, [h.name]));
+        } catch (e) {
+            unreachable.push(`${h.name}: couldn't check (${(e as Error).message})`);
+        }
+    }
+    return { sessions, unreachable };
+}
+
 export async function closeSessions(sessions: HarvesterSession[]): Promise<void> {
     await Promise.all(sessions.map(s => s.api.logout()));
 }

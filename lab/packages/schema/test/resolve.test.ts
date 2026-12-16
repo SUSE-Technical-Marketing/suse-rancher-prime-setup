@@ -496,7 +496,8 @@ hosts:
     it("imports a realm with the users and, with rancherUrl, a client for Rancher", () => {
         const realm = (settings: string) => {
             const secret = keycloak(settings).objects.find(o => o.name === "realm")!.object as any;
-            return JSON.parse(secret.stringData["realm.json"]);
+            // As the lab's build does: the secrets go in (escaped) before it is JSON.
+            return JSON.parse(String(renderSecretTemplate(secret.stringData["realm.json"], { users: 'pa"ss', client: "c" })));
         };
         // Without a password or a Rancher URL: an empty realm, no users or clients.
         expect(realm("")).toMatchObject({ realm: "lab", enabled: true, users: [], clients: [] });

@@ -284,7 +284,7 @@ export function createResolution(input: ResolveInput, diags: Diagnostics) {
                 const aliases = (e.aliases ?? []).map((a, j) => String(renderTemplates(a, ctx, "", error(`aliases[${j}]`))));
                 return [{
                     name: String(renderTemplates(e.name, ctx, "", error("name"))), object,
-                    ...(e.admitted ? { admitted: true } : {}), ...(e.wait ? { wait: e.wait } : {}), ...(aliases.length ? { aliases } : {}),
+                    ...(e.admitted ? { admitted: true } : {}), ...(e.before ? { before: true } : {}), ...(e.wait ? { wait: e.wait } : {}), ...(aliases.length ? { aliases } : {}),
                 }];
             }),
             // The StackPacks the instance it sends to should have: the cluster its `on` field names.

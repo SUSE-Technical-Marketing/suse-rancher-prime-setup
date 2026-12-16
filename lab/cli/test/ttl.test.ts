@@ -45,8 +45,8 @@ describe("reapDecision", () => {
         expect(reapDecision(3600, false, undefined, now)).toBe("no-lab");
     });
 
-    it("keeps a lab whose creation time it can't read", () => {
-        expect(reapDecision(3600, true, undefined, now)).toBe("alive");
+    it("says so when it can't read a lab's creation time, rather than calling it alive", () => {
+        expect(reapDecision(3600, true, undefined, now)).toBe("unknown-age");
     });
 });
 

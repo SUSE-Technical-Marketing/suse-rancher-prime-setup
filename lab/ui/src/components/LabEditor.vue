@@ -32,6 +32,7 @@ provide(FORM_CONTEXT, () => ({
     <section>
       <h3>Lab</h3>
       <SchemaForm :index="index" :schema="schema" />
+      <SchemaForm :index="index" :schema="schema" section="lifetime" />
     </section>
 
     <section>

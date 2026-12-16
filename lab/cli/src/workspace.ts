@@ -99,9 +99,16 @@ export async function selectStack(labName: string, settings: WorkspaceSettings, 
     return LocalWorkspace.selectStack({ stackName: labName, workDir: PROGRAM_DIR }, { envVars: envVars(settings, extra) });
 }
 
+/** Whether the stack holds anything of its own: more than the stack itself and its providers. */
+export async function isDeployed(stack: Pick<Stack, "exportStack">): Promise<boolean> {
+    const resources: { type: string }[] = (await stack.exportStack()).deployment?.resources ?? [];
+    return resources.some(r => r.type !== "pulumi:pulumi:Stack" && !r.type.startsWith("pulumi:providers:"));
+}
+
 /**
  * Hand the resolved lab, the secret values and facts about the Harvesters to the program, and who
- * runs it. `createdAt` is set on the first run and kept: AWS resources' expiry tags count from it.
+ * runs it. `createdAt` is kept once something is deployed: the lab's ttl and AWS resources' expiry
+ * tags count from it. Until then (a preview, a cancelled `up`) it is set anew.
  */
 export async function writeStackConfig(
     stack: Stack,
@@ -110,7 +117,8 @@ export async function writeStackConfig(
     harvesterVersions: Record<string, string | undefined>,
     owner: string,
 ): Promise<void> {
-    const createdAt = await stack.getConfig("lab:createdAt").then(c => c.value, () => new Date().toISOString());
+    const now = () => new Date().toISOString();
+    const createdAt = await isDeployed(stack) ? await stack.getConfig("lab:createdAt").then(c => c.value, now) : now();
     await stack.setAllConfig({
         "lab:resolved": { value: JSON.stringify(lab) },
         "lab:secrets": { value: JSON.stringify(secrets), secret: true },

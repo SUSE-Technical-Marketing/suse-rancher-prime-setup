@@ -57,30 +57,38 @@ spec:
           tls:
             - secretName: "{{ outputs.tls.secretName if outputs.tls is defined else 'wildcard-tls' }}"
               hosts: [ "{{ settings.hostname }}.{{ target.fqdn }}" ]
-  # The chart installs first and its pods wait for these (volume and secrets), so they come before it.
+  # `before`: the chart's pods mount these, and its release waits for the pods, so they come first.
   objects:
     - name: namespace
+      before: true
       object:
         apiVersion: v1
         kind: Namespace
         metadata: { name: keycloak }
     - name: admin
+      before: true
       object:
         apiVersion: v1
         kind: Secret
         metadata: { name: keycloak-admin, namespace: keycloak }
         stringData: { password: "{{ settings.adminPassword }}" }
     - name: data
+      before: true
       object:
         apiVersion: v1
         kind: PersistentVolumeClaim
-        metadata: { name: keycloak-data, namespace: keycloak }
+        metadata:
+          name: keycloak-data
+          namespace: keycloak
+          # Don't wait for it to bind: a WaitForFirstConsumer class binds it only once Keycloak's pod uses it.
+          annotations: { pulumi.com/skipAwait: "true" }
         spec:
           accessModes: [ ReadWriteOnce ]
           resources: { requests: { storage: "{{ settings.storage }}" } }
     # The realm Keycloak imports at its first start (not again: an existing realm is kept), as a
     # Secret since it holds the users' passwords and the client's secret.
     - name: realm
+      before: true
       object:
         apiVersion: v1
         kind: Secret
@@ -88,13 +96,13 @@ spec:
         stringData:
           realm.json: |
             {
-              "realm": {{ settings.realm | dump }},
+              "realm": {{ settings.realm | json }},
               "enabled": true,
               "users": [
               {%- if settings.userPassword %}{% for u in settings.users %}
                 {
-                  "username": {{ u | dump }}, "email": {{ (u ~ '@' ~ lab.domain) | dump }}, "enabled": true, "emailVerified": true,
-                  "credentials": [ { "type": "password", "value": {{ settings.userPassword | dump }}, "temporary": false } ]
+                  "username": {{ u | json }}, "email": {{ (u ~ '@' ~ lab.domain) | json }}, "enabled": true, "emailVerified": true,
+                  "credentials": [ { "type": "password", "value": {{ settings.userPassword | json }}, "temporary": false } ]
                 }{{ "," if not loop.last }}
               {%- endfor %}{% endif %}
               ],
@@ -102,9 +110,9 @@ spec:
               {%- if settings.rancherUrl %}
                 {
                   "clientId": "rancher", "enabled": true, "protocol": "openid-connect", "publicClient": false,
-                  "secret": {{ settings.clientSecret | dump }},
+                  "secret": {{ settings.clientSecret | required('clientSecret is required with rancherUrl') | json }},
                   "standardFlowEnabled": true,
-                  "redirectUris": [ {{ (settings.rancherUrl ~ '/verify-auth') | dump }} ],
+                  "redirectUris": [ {{ (settings.rancherUrl ~ '/verify-auth') | json }} ],
                   "protocolMappers": [
                     { "name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
                       "config": { "claim.name": "groups", "full.path": "false", "id.token.claim": "true", "access.token.claim": "true", "userinfo.token.claim": "true" } }

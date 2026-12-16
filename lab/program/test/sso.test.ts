@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runProgram, catalogChartVersion } from "./run-program";
+import { runProgram, catalogChartVersion, resourceDependencies } from "./run-program";
 
 // The whole program under Pulumi's mocks: Keycloak on the Rancher host (with a realm and a client for
 // Rancher), and Rancher's auth provider pointed at it.
@@ -43,7 +43,7 @@ describe("Keycloak and Rancher SSO", () => {
 
     it("installs Keycloak from its chart, at the host's ingress", async () => {
         registered = await runProgram(LAB, {
-            secrets: { "ssh-key": "k", hv: { username: "u", password: "p" }, admin: "a", cloudflare: { token: "c" }, kc: "kc-pass", users: "user-pass", client: "client-secret" },
+            secrets: { "ssh-key": "k", hv: { username: "u", password: "p" }, admin: "a", cloudflare: { token: "c" }, kc: "kc-pass", users: 'us"er\\pass', client: "client-secret" },
         });
         const release = registered.find(r => /keycloak\/.*chart$/.test(r.name) || r.name === "rancher/keycloak/chart")!;
         expect(release, registered.map(r => r.name).filter(n => n.includes("keycloak")).join(", ")).toBeDefined();
@@ -57,6 +57,25 @@ describe("Keycloak and Rancher SSO", () => {
         const json = JSON.stringify(realm.inputs.stringData);
         expect(json).toContain("ann");
         expect(json).toContain("verify-auth");
+    });
+
+    it("makes what Keycloak's pods mount before the release, which waits for the pods", () => {
+        const release = registered.find(r => r.type === "kubernetes:helm.sh/v3:Release" && r.inputs.chart === "keycloakx")!;
+        const dependsOn = (resourceDependencies.get(release.name) ?? []).join(" ");
+        // The objects are a chain: the release waits for its last, the realm, which waits for the others.
+        expect(dependsOn).toContain("rancher/keycloak/realm");
+        const volume = registered.find(r => r.inputs.metadata?.name === "keycloak-data")!;
+        expect(volume.inputs.metadata.annotations).toMatchObject({ "pulumi.com/skipAwait": "true" });
+    });
+
+    it("escapes a password in the realm's JSON", () => {
+        const realm = registered.find(r => r.type === "kubernetes:core/v1:Secret" && r.inputs.metadata?.name === "keycloak-realm")!;
+        // A secret output arrives wrapped under Pulumi's marker.
+        const find = (v: any): string | undefined => typeof v !== "object" || v === null ? undefined
+            : typeof v["realm.json"] === "string" ? v["realm.json"] : Object.values(v).map(find).find(Boolean);
+        const json = JSON.parse(find(realm.inputs)!);
+        expect(json.users[0].credentials[0].value).toBe('us"er\\pass');
+        expect(json.clients[0].secret).toBe("client-secret");
     });
 
     it("makes Rancher's Keycloak auth provider and its client secret", () => {

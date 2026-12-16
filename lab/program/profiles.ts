@@ -217,17 +217,19 @@ export function installChartProfile(
     const mainAfter = before.length ? before.slice(-1) : after;
     const mainChart = p.entries[main] as { chart: string };
     const waits = waitsFor(lab, `${target.name}/${name}/${mainChart.chart}`, cluster, target.chartValues[name].entries[main], mainAfter);
+    const objects = target.chartValues[name]?.objects ?? [];
+    const first = objectsOnly(lab, `${target.name}/${name}`, cluster, objects.filter(o => o.before), mainAfter);
     const component = new ChartProfile(`${target.name}/${name}`, {
         cluster,
         chart: withSecrets(profileChart(name, target, lab, settings.version)),
         values: chartValuesWithSecrets(settings.values),
-        after: [...mainAfter, ...waits],
+        after: [...mainAfter, ...waits, ...first.slice(-1)],
     }, { aliases: target.chartValues[name]?.aliases ?? [] });
-    const done = [...before, component.release];
+    const done = [...before, ...first, component.release];
     done.push(...installEntries(lab, target, name, cluster, range(main + 1, p.entries.length), [component.release]));
-    // Its objects after its charts; it's ready once the last one is.
-    const objects = target.chartValues[name]?.objects ?? [];
-    if (objects.length > 0) done.push(...applyObjects(lab, `${target.name}/${name}`, cluster, objects, component, done.slice(-1)));
+    // Its other objects after its charts; it's ready once the last one is.
+    const rest = objects.filter(o => !o.before);
+    if (rest.length > 0) done.push(...applyObjects(lab, `${target.name}/${name}`, cluster, rest, component, done.slice(-1)));
     return done;
 }
 
@@ -250,15 +252,17 @@ function chartProfileBuilder(name: string): AnyBuilder {
             const cluster = need(ctx, "kubernetes");
             const mainChart = p.entries[main] as { chart: string };
             const waits = waitsFor(lab, `${host.name}/${name}/${mainChart.chart}`, cluster, host.chartValues[name].entries[main], after);
+            const objects = host.chartValues[name]?.objects ?? [];
+            const first = objectsOnly(lab, `${host.name}/${name}`, cluster, objects.filter(o => o.before), after);
             const component = new ChartProfile(`${host.name}/${name}`, {
                 cluster,
                 chart: withSecrets(profileChart(name, host, lab, s.version)),
                 values: chartValuesWithSecrets(s.values),
-                after: [...after, ...waits],
+                after: [...after, ...waits, ...first.slice(-1)],
             }, { aliases: host.chartValues[name]?.aliases ?? [] });
             const done: pulumi.Resource[] = [component.release];
-            const objects = host.chartValues[name]?.objects ?? [];
-            if (objects.length > 0) done.push(...applyObjects(lab, `${host.name}/${name}`, cluster, objects, component, done.slice(-1)));
+            const rest = objects.filter(o => !o.before);
+            if (rest.length > 0) done.push(...applyObjects(lab, `${host.name}/${name}`, cluster, rest, component, done.slice(-1)));
             return { ready: done.slice(-1) };
         },
         cluster(ctx, settings) {

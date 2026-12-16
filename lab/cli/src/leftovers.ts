@@ -57,7 +57,14 @@ export async function findHarvesterLeftovers(lab: ResolvedLab, sessions: Harvest
     const unknown: string[] = [];
     for (const session of sessions) {
         for (const c of candidates(lab, session)) {
-            const res = await session.api.k8s("GET", c.path);
+            let res;
+            try {
+                res = await session.api.k8s("GET", c.path);
+            } catch (e) {
+                // The network, not this one object: the rest would fail the same way.
+                unknown.push(`${session.harvester.name}: couldn't check (${(e as Error).message})`);
+                break;
+            }
             if (res.status === 404) continue;
             if (res.status !== 200) {
                 unknown.push(`${session.harvester.name}: couldn't check ${c.what} (HTTP ${res.status})`);
