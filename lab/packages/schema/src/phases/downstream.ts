@@ -60,7 +60,7 @@ export function resolveClusterProfiles(r: Resolution): void {
         const profiles = parseProfiles(own, at);
         checkClusterProfiles({
             registry,
-            cluster: { name: d.name, profiles },
+            cluster: { name: d.name, profiles, fleet: d.fleetProviders },
             error: (path, message) => diags.error(L, path, message),
             secretField: (value, path, shape) => {
                 if (value === undefined) return;

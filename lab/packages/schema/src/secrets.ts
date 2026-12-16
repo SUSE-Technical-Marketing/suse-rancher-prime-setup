@@ -81,7 +81,7 @@ export function secretPlaceholders(): { secrets: Record<string, unknown>; uses: 
     let bad: string | undefined;
     const placeholder = (name: string, path: string[]): unknown => new Proxy(new String("x"), {
         get(target, key) {
-            if (typeof key === "string" && !(key in String.prototype) && !/^\d+$/.test(key)) {
+            if (typeof key === "string" && key !== "toJSON" && !(key in String.prototype) && !/^\d+$/.test(key)) {
                 if (!FIELD.test(key)) {
                     bad ??= `secrets.${[name, ...path].join(".")}: "${key}" can't be a field of a secret`;
                     return undefined;

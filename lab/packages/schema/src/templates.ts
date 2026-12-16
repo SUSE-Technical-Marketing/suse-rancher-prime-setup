@@ -27,6 +27,22 @@ env.addFilter("field", (value: unknown, field: string) => {
 });
 
 /**
+ * `json`: a value as a JSON literal inside a document a template writes. A secret template is left
+ * for the lab's build to fill in, escaped then (`{{ secrets.x }}` -> `{{ secrets.x | dump }}`):
+ * `dump` alone would escape the reference and put the value in unescaped.
+ */
+env.addFilter("json", (value: unknown) => {
+    const m = typeof value === "string" ? SECRET.exec(value) : null;
+    return m ? `{{ ${m[1]} | dump }}` : JSON.stringify(value);
+});
+
+/** `required('why')`: fail with `why` when the value is unset. */
+env.addFilter("required", (value: unknown, why: string) => {
+    if (value === undefined || value === null || value === "") throw new Error(why);
+    return value;
+});
+
+/**
  * `optional`: a value that may be unset (`{{ settings.ttl | optional }}`), as a whole value: unset
  * (or null), its key is left out of the map, or its item out of the list. Without it an unset value
  * is an error, which catches a misspelt setting.

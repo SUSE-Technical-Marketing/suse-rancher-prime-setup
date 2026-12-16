@@ -3,24 +3,31 @@ import * as path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { defaultPersonalConfigPath, formatDiagnostic, loadCatalog, loadLab, PersonalConfig, ResolvedLab } from "@lab/schema";
-import { awsKeys, findAwsLeftovers } from "./aws";
+import { awsKeys } from "./aws";
 import { CloudInitWatch } from "./cloudinit";
-import { ConcurrentUpdateError } from "@pulumi/pulumi/automation";
+import { ConcurrentUpdateError, type Stack } from "@pulumi/pulumi/automation";
 import {
-    checkOwnership, claimHarvesters, closeSessions, currentUser, HarvesterSession, openSessions, releaseHarvesters, writeRunFiles,
+    checkOwnership, claimHarvesters, closeSessions, currentUser, HarvesterSession, openReachable, openSessions, releaseHarvesters, writeRunFiles,
 } from "./harvesters";
+import { expiryOf, reapDecision, relative } from "./ttl";
+import { reapEach, reapSummary, type ReapResult } from "./reap";
+import { findExample, listExamples, renderExamples } from "./examples";
 import { kubeconfigPath, mergeKubeconfigs, writeKubeconfig } from "./kubeconfig";
-import { findLeftovers } from "./leftovers";
+import { findLeftovers, leftoverExitCode } from "@lab/backends";
+import { siteBackends } from "./sites";
 import { log } from "./log";
 import { renderCatalog, renderPlan, renderProfiles } from "./plan";
 import { buildCatalogStackPacks, stackPackProblems } from "./stackpacks";
 import { resolveSecrets, ResolvedSecret } from "./secrets";
-import { createOrSelectStack, selectStack, stateLocks, workspaceSettings, writeStackConfig } from "./workspace";
+import { createOrSelectStack, isDeployed, selectStack, stateLocks, workspaceSettings, writeStackConfig } from "./workspace";
 
 const USAGE = `Usage: lab <command> <lab.yaml> [options]
        lab profiles
        lab catalog [lab.yaml]
        lab stackpacks [lab.yaml]
+       lab examples [name]
+       lab reap <lab.yaml>...
+       lab <validate|plan|preview|up> --example <name>
 
 Commands
   validate   Check the lab file, personal config and secrets; changes nothing
@@ -34,18 +41,25 @@ Commands
   profiles   List the host profiles and their rules (no lab file needed)
   catalog    Show the effective catalog (components, plugins, Fleet, OS profiles) and where
              each entry comes from; with a lab file, including its overrides
+  reap       Destroy the given labs that are past their ttl (a Lab's \`ttl\`, counted from its creation);
+             with --dry-run, only say which. Meant for cron: lab reap --yes labs/*.yaml. Checks each
+             destroyed lab for leftovers and exits as destroy --check does
+  examples   List the example labs; with a name, print that one (lab examples single-vm > my-lab.yaml)
   stackpacks Build the catalog's StackPacks that come from source (suse-ai) into lab/.cache/stackpacks/,
              for "up" to upload; with a lab file, its own catalog's too
 
 Options
   --config <file>       Personal config (default: $LAB_CONFIG or ~/.config/lab/config.yaml)
+  --example <name>      Use an example lab instead of a lab file (see "lab examples")
   --yes, -y             Don't ask for confirmation
   --refresh             Read what's really there first (preview, up): an add-on deleted or
                         changed in the Harvester UI is put back
   --show-secrets        Show secret outputs in plain text (outputs)
   --harvester <name>    Only this Harvester (release; repeatable)
   --force               Release a claim owned by another lab or user (release); build again (stackpacks)
-  --check               List what the lab left on its Harvesters; destroys nothing (destroy)
+  --dry-run             Say what would be destroyed, destroy nothing (reap)
+  --check               List what the lab left on its sites; destroys nothing (destroy). Exits 0 when
+                        clean, 1 when something is left, 3 when a check couldn't run
 `;
 
 /**
@@ -63,6 +77,8 @@ async function writeLabKubeconfig(stack: { outputs(): Promise<Record<string, { v
 }
 
 class UsageError extends Error {}
+/** A problem already printed: exit 1 without repeating it. */
+class ReportedError extends Error {}
 
 interface Context {
     lab: ResolvedLab;
@@ -79,8 +95,9 @@ function load(labFile: string, configPath: string | undefined): Context {
     for (const d of result.diagnostics.warnings) log.warn(formatDiagnostic(d).replace(/^warning: /, ""));
     for (const d of result.diagnostics.errors) log.error(formatDiagnostic(d).replace(/^error: /, ""));
     if (!result.lab || !result.personal) {
-        log.error(`${result.diagnostics.errors.length} problem(s) in the lab definition`);
-        process.exit(1);
+        const message = `${result.diagnostics.errors.length} problem(s) in the lab definition`;
+        log.error(message);
+        throw new ReportedError(message);
     }
     currentLab = result.lab.name;
     return { lab: result.lab, personal: result.personal, personalSource: result.personalSource };
@@ -89,7 +106,7 @@ function load(labFile: string, configPath: string | undefined): Context {
 function secretsFor(ctx: Context, strict: boolean): { values: Record<string, ResolvedSecret>; missing: Set<string> } {
     const { values, problems } = resolveSecrets(ctx.lab.secrets, ctx.personal.secrets, { configDir: path.dirname(ctx.personalSource) });
     for (const p of problems) (strict ? log.error : log.warn)(p);
-    if (strict && problems.length > 0) process.exit(1);
+    if (strict && problems.length > 0) throw new ReportedError(problems.join("; "));
     const missing = new Set(Object.keys(ctx.lab.secrets).filter(n => !(n in values)));
     return { values, missing };
 }
@@ -145,6 +162,98 @@ const pulumiOutput = {
     color: (process.stdout.isTTY ? "always" : "never") as "always" | "never",
 };
 
+/** Destroy the lab's stack (when it has one), then release its Harvesters. */
+async function destroyLab(ctx: Context, labFile: string, sessions: HarvesterSession[], stack: Stack | undefined, yes: boolean): Promise<void> {
+    if (!stack) {
+        log.info(`Lab ${ctx.lab.name} doesn't exist (never created, or already destroyed).`);
+    } else {
+        if (!yes && !(await confirmByName(ctx.lab.name, `This removes everything lab ${ctx.lab.name} created, on: ${[...ctx.lab.harvesters.map(h => h.name), ...ctx.lab.awsSites.map(s => `${s.name} (AWS ${s.region})`)].join(", ") || "no Harvesters"}.`))) {
+            log.info("Cancelled.");
+            return;
+        }
+        log.step(`Destroying lab ${ctx.lab.name}`);
+        await stack.destroy(pulumiOutput);
+        await stack.workspace.removeStack(ctx.lab.name);
+        // Its clusters are gone, and their credentials with them.
+        fs.rmSync(kubeconfigPath(labFile, ctx.lab.name), { force: true });
+    }
+    if (sessions.length > 0) {
+        log.step("Releasing Harvesters");
+        await releaseHarvesters(ctx.lab, sessions);
+    }
+    log.ok(`Lab ${ctx.lab.name} is gone.`);
+}
+
+/**
+ * List what the lab left on its sites, and say whether it is clean. Returns the check's exit code:
+ * 0 clean, 1 something is left, 3 something couldn't be checked.
+ */
+async function checkLeftovers(lab: ResolvedLab, sessions: HarvesterSession[], secrets: Record<string, ResolvedSecret>, unreachable: string[] = []): Promise<0 | 1 | 3> {
+    const left = await findLeftovers(siteBackends, lab, { sessions, aws: awsKeys(lab, secrets) });
+    left.unknown.unshift(...unreachable);
+    for (const l of left.found) console.log(l);
+    for (const l of left.terminating) console.log(`${l}  (still shutting down)`);
+    for (const l of left.unknown) log.warn(l);
+    const where = [...sessions.map(s => s.harvester.name), ...lab.awsSites.map(s => `${s.name} (AWS ${s.region})`)].join(", ") || "any site";
+    const code = leftoverExitCode(left);
+    const dying = left.terminating.length > 0 ? " (some objects are still shutting down)" : "";
+    if (code === 0) log.ok(`Nothing of lab ${lab.name} is left on ${where}${dying}.`);
+    else if (code === 1) log.error(`Lab ${lab.name} left ${left.found.length} kind(s) of thing behind on ${where}.`);
+    else log.warn(`Nothing of lab ${lab.name} found on ${where}, but ${left.unknown.length} check(s) couldn't run: not known to be clean.`);
+    return code;
+}
+
+/** `lab reap`: destroy the lab if it is past its ttl. Returns what it did, for the summary. */
+async function reapLab(labFile: string, configPath: string, opts: { yes?: boolean; dryRun?: boolean }): Promise<ReapResult> {
+    const ctx = load(labFile, configPath);
+    const name = ctx.lab.name;
+    if (!ctx.lab.ttl) {
+        log.info(`${name}: no ttl, kept`);
+        return "kept";
+    }
+    // Decide from the state alone: logging in rewrites the lab's run files, which a running
+    // command (an `up` of this lab) is using.
+    const settings = workspaceSettings();
+    const found = await selectStack(name, settings);
+    const deployed = found && await isDeployed(found) ? found : undefined;
+    const createdAt = deployed ? await deployed.getConfig("lab:createdAt").then(c => c.value, () => undefined) : undefined;
+    const decision = reapDecision(ctx.lab.ttl, !!deployed, createdAt);
+    const { at } = expiryOf(createdAt, ctx.lab.ttl);
+    if (decision === "no-lab") {
+        log.info(`${name}: nothing deployed, nothing to reap`);
+        return "kept";
+    }
+    if (decision === "unknown-age") {
+        log.warn(`${name}: can't read when it was created (lab:createdAt, in program/Pulumi.${name}.yaml), so not known whether it expired; kept`);
+        return "unchecked";
+    }
+    if (decision !== "expired") {
+        log.info(`${name}: expires ${relative(at!)} (${at!.toISOString()}), kept`);
+        return "kept";
+    }
+    log.warn(`${name}: expired ${relative(at!)} (${at!.toISOString()})`);
+    if (stateLocks(name, settings).some(l => l.running !== false)) {
+        log.warn(`${name}: another lab command is running on it; kept for now`);
+        return "kept";
+    }
+    if (opts.dryRun) return "would-destroy";
+    if (!opts.yes && !(await confirm(`Destroy expired lab ${name}?`))) {
+        log.info("Cancelled.");
+        return "kept";
+    }
+    const { values } = secretsFor(ctx, true);
+    let result: ReapResult = "kept";
+    await withHarvesters(ctx.lab, values, async (sessions, env) => {
+        // Confirmed (or --yes): no second prompt for the name.
+        await destroyLab(ctx, labFile, sessions, await selectStack(name, settings, env), true);
+        // A destroy that succeeded can still leave things behind (a leak, a resource Rancher made): look.
+        log.step(`Checking what lab ${name} left behind`);
+        const code = await checkLeftovers(ctx.lab, sessions, values);
+        result = code === 0 ? "destroyed" : code === 1 ? "left-behind" : "unchecked";
+    });
+    return result;
+}
+
 async function main(argv: string[]): Promise<void> {
     const { values: opts, positionals } = parseArgs({
         args: argv,
@@ -157,10 +266,14 @@ async function main(argv: string[]): Promise<void> {
             force: { type: "boolean" },
             refresh: { type: "boolean" },
             check: { type: "boolean" },
+            example: { type: "string" },
+            "dry-run": { type: "boolean" },
             help: { type: "boolean", short: "h" },
         },
     });
-    const [command, labFile, ...rest] = positionals;
+    const [command, labArg, ...rest] = positionals;
+    if (opts.example && labArg && command !== "examples") throw new UsageError("give a lab file or --example, not both");
+    const labFile = opts.example && command !== "examples" ? findExample(opts.example).file : labArg;
     if (opts.help || !command) {
         process.stderr.write(USAGE);
         return;
@@ -170,6 +283,12 @@ async function main(argv: string[]): Promise<void> {
         for (const d of diagnostics.items) console.error(formatDiagnostic(d));
         if (!catalog) process.exit(1);
         console.log(renderProfiles(catalog.profiles));
+        return;
+    }
+    if (command === "examples") {
+        if (rest.length > 0) throw new UsageError(`unexpected arguments: ${rest.join(" ")}`);
+        if (labFile) process.stdout.write(fs.readFileSync(findExample(labFile).file, "utf8"));
+        else console.log(renderExamples(listExamples()));
         return;
     }
     if (command === "catalog") {
@@ -186,6 +305,19 @@ async function main(argv: string[]): Promise<void> {
         for (const d of diagnostics.items) console.error(formatDiagnostic(d));
         if (!catalog) process.exit(1);
         for (const line of await buildCatalogStackPacks(catalog, { force: !!opts.force })) log.ok(line);
+        return;
+    }
+    if (command === "reap") {
+        const files = [labFile, ...rest].filter((f): f is string => !!f);
+        if (files.length === 0 || opts.example) throw new UsageError('"reap" needs one or more lab files');
+        const configPath = opts.config ?? defaultPersonalConfigPath();
+        const results = await reapEach(files, file => reapLab(file, configPath, { yes: opts.yes, dryRun: opts["dry-run"] }), (file, e) => {
+            if (e instanceof UsageError) throw e;
+            log.error(`${file}: ${e instanceof ReportedError ? "not reaped (see above)" : (e as Error).message}`);
+        });
+        const { text, code } = reapSummary(results);
+        process.exitCode = code;
+        (code === 0 ? log.ok : log.warn)(text);
         return;
     }
     if (!labFile) throw new UsageError(`"${command}" needs a lab file`);
@@ -263,38 +395,18 @@ async function main(argv: string[]): Promise<void> {
             const ctx = load(labFile, configPath);
             const { values } = secretsFor(ctx, true);
             const settings = workspaceSettings();
+            if (opts.check) {
+                // No run files and no Pulumi: a check changes nothing, also while another command runs.
+                const { sessions, unreachable } = await openReachable(ctx.lab, values);
+                try {
+                    process.exitCode = await checkLeftovers(ctx.lab, sessions, values, unreachable);
+                } finally {
+                    await closeSessions(sessions);
+                }
+                return;
+            }
             await withHarvesters(ctx.lab, values, async (sessions, env) => {
-                if (opts.check) {
-                    const onHarvesters = await findLeftovers(ctx.lab, sessions);
-                    const onAws = await findAwsLeftovers(ctx.lab, awsKeys(ctx.lab, values));
-                    const found = [...onHarvesters.found, ...onAws.found];
-                    const terminating = [...onHarvesters.terminating, ...onAws.terminating];
-                    for (const l of found) console.log(l);
-                    for (const l of terminating) console.log(`${l}  (still shutting down)`);
-                    const where = [...sessions.map(s => s.harvester.name), ...ctx.lab.awsSites.map(s => `${s.name} (AWS ${s.region})`)];
-                    if (found.length > 0) process.exitCode = 1;
-                    else log.ok(`Nothing of lab ${ctx.lab.name} is left on ${where.join(", ") || "any Harvester"}${terminating.length > 0 ? " (some objects are still shutting down)" : ""}.`);
-                    return;
-                }
-                const stack = await selectStack(ctx.lab.name, settings, env);
-                if (!stack) {
-                    log.info(`Lab ${ctx.lab.name} doesn't exist (never created, or already destroyed).`);
-                } else {
-                    if (!opts.yes && !(await confirmByName(ctx.lab.name, `This removes everything lab ${ctx.lab.name} created, on: ${[...ctx.lab.harvesters.map(h => h.name), ...ctx.lab.awsSites.map(s => `${s.name} (AWS ${s.region})`)].join(", ") || "no Harvesters"}.`))) {
-                        log.info("Cancelled.");
-                        return;
-                    }
-                    log.step(`Destroying lab ${ctx.lab.name}`);
-                    await stack.destroy(pulumiOutput);
-                    await stack.workspace.removeStack(ctx.lab.name);
-                    // Its clusters are gone, and their credentials with them.
-                    fs.rmSync(kubeconfigPath(labFile, ctx.lab.name), { force: true });
-                }
-                if (sessions.length > 0) {
-                    log.step("Releasing Harvesters");
-                    await releaseHarvesters(ctx.lab, sessions);
-                }
-                log.ok(`Lab ${ctx.lab.name} is gone.`);
+                await destroyLab(ctx, labFile, sessions, await selectStack(ctx.lab.name, settings, env), !!opts.yes);
             });
             return;
         }
@@ -341,6 +453,7 @@ async function main(argv: string[]): Promise<void> {
 }
 
 main(process.argv.slice(2)).catch(e => {
+    if (e instanceof ReportedError) process.exit(1);
     if (e instanceof UsageError) {
         log.error(e.message);
         process.stderr.write(`\n${USAGE}`);

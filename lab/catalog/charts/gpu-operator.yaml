@@ -1,0 +1,11 @@
+apiVersion: lab.geeko.me/v1alpha1
+kind: HelmChart
+metadata:
+  name: gpu-operator
+  description: "NVIDIA GPU Operator: driver, container toolkit, device plugin and DCGM exporter for NVIDIA GPUs"
+spec:
+  repo: https://helm.ngc.nvidia.com/nvidia
+  chart: gpu-operator
+  # As apps/ai/nvidia-gpu-operator (the gpu-operator Fleet profile's bundle), with the tag's v.
+  version: "v26.7.2"
+  namespace: gpu-operator

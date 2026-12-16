@@ -34,6 +34,8 @@ export function resolveHarvesterProfiles(r: Resolution): void {
         // Imported into a Rancher of the lab: a Harvester downstream cluster runs on it.
         const imported = r.downstream.some(d => d.type === "harvester" && d.harvester === h.name);
         const capabilities = [...hostCapabilities(registry, h.profiles).keys(), "kubernetes"].sort();
+        // No url: already an error (resolveHarvesters); there is no address to render profiles for.
+        if (!h.url) continue;
         const target = { kind: "harvester" as const, name: h.name, fqdn: new URL(h.url).hostname, capabilities, imported };
         for (const n of Object.keys(h.profiles)) {
             const rendered = renderProfile(n, h.profiles, {}, { target }, `Harvester ${h.name}`);

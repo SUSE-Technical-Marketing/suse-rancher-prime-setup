@@ -64,6 +64,8 @@ export const ProfileObjectEntry = z.strictObject({
      * can report Ready before the API server reaches it, and the create would fail.
      */
     admitted: z.boolean().optional(),
+    /** Make it before the profile's chart, not after: what the chart's pods need to start. */
+    before: z.boolean().optional(),
     /**
      * Its names in the lab's state before, whole (templates: `{{ target.name }}/dns-controller-secret`,
      * from when the profile had code): a running lab keeps the object instead of replacing it.

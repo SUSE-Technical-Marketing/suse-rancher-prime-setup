@@ -3,7 +3,7 @@ import { CatalogLayer, catalogValues, ResolvedAcmeServer, ResolvedComponent, Res
 import { ResolvedFleet } from "./fleet";
 import { ResolvedObject } from "./objects";
 import { ResolvedOs } from "./os";
-import type { TimeoutName } from "./primitives";
+import { durationSeconds, type TimeoutName } from "./primitives";
 import { Profiles } from "./profiles";
 import type { ResolvedClusterOfType } from "./clusters";
 import { AwsCredentials, Credentials, LabFile, PersonalConfig } from "./schema";
@@ -90,6 +90,8 @@ export interface RenderedObject {
     object: Record<string, unknown>;
     /** Wait for the API server to admit it first (a webhook). */
     admitted?: boolean;
+    /** Made before the profile's chart. */
+    before?: boolean;
     /** Its names in the lab's state before: kept, not replaced. */
     aliases?: string[];
     wait?: { condition: string; timeout: TimeoutName };
@@ -199,11 +201,15 @@ export type ResolvedDownstream = {
     fleetOutputs?: Record<string, Record<string, string>>;
     /** What its Fleet profiles provide: their names and `provides` (`gpu`). */
     fleetCapabilities?: string[];
+    /** The same, with the Fleet profiles providing each: its chart profiles' rules see them (one GPU operator). */
+    fleetProviders?: Record<string, string[]>;
 } & ResolvedClusterOfType;
 
 export interface ResolvedLab {
     name: string;
     domain: string;
+    /** How long the lab is meant to live from its creation, in seconds: `lab reap` destroys it after that. */
+    ttl?: number;
     /** The Lab document's `vars`, references rendered; secrets still templates. */
     vars: Record<string, unknown>;
     tls: LabFile["tls"];
@@ -368,6 +374,7 @@ export function resolveLab(input: ResolveInput, diags = new Diagnostics()): Reso
         lab: {
             name: lab.lab,
             domain: lab.domain,
+            ...(lab.ttl ? { ttl: durationSeconds(lab.ttl) } : {}),
             vars: lab.vars,
             tls: lab.tls,
             ...(acme ? { acme } : {}),

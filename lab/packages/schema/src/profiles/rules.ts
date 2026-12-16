@@ -1,4 +1,5 @@
 import { Credentials, OsFamily } from "../primitives";
+import type { HostKind } from "../host-model";
 import { usesSecrets } from "../secrets";
 import { valuePaths } from "../catalog";
 import { ProfileDefinition, profileTargets, ProfileRegistry } from "./define";
@@ -56,10 +57,13 @@ export function describeCapability(registry: ProfileRegistry, capability: string
 
 export interface HostRulesContext {
     registry: ProfileRegistry;
-    host: { name: string; os: string; kind: "harvester" | "ssh"; profiles: Profiles };
+    host: { name: string; os: string; kind: HostKind; profiles: Profiles };
     osFamily: OsFamily | undefined;
-    /** What the host's network has configured on its Harvester; empty for ssh hosts. */
-    networkFeatures: ("dhcp" | "loadBalancer")[];
+    /**
+     * What the host's network provides, when the site models it (a Harvester's network does). Undefined
+     * when it isn't modelled (an existing machine): a profile's `networkFeatures` is then not checked.
+     */
+    networkFeatures?: ("dhcp" | "loadBalancer")[];
     /**
      * Where the host's network is declared (`harvesters.asgard.networks.vlans[0]`), when the lab
      * declares it: a feature a profile needs and it lacks is reported there too, where it's added.
@@ -109,7 +113,7 @@ export function checkHostProfiles(ctx: HostRulesContext): void {
             ctx.error(at, `only runs on ${def.hostKinds.map(k => (k === "harvester" ? "Harvester VMs" : "existing (ssh) machines")).join(" or ")}`);
         }
         for (const feature of def.networkFeatures ?? []) {
-            if (host.kind === "harvester" && !ctx.networkFeatures.includes(feature)) {
+            if (ctx.networkFeatures && !ctx.networkFeatures.includes(feature)) {
                 ctx.error(at, `needs the host's network to have a ${feature} section on its Harvester`);
                 if (ctx.networkAt) ctx.error(`${ctx.networkAt}.${feature}`, `required: ${host.name}'s ${name} profile needs it on this network`);
             }
@@ -172,9 +176,12 @@ export function checkHarvesterProfiles(ctx: Pick<HostRulesContext, "registry" | 
 }
 
 /** Check the profiles on a downstream cluster against their rules: as on a host, `kubernetes` being the cluster's. */
-export function checkClusterProfiles(ctx: Pick<HostRulesContext, "registry" | "error" | "secretField" | "secretTemplate"> & { cluster: { name: string; profiles: Profiles } }): void {
+export function checkClusterProfiles(ctx: Pick<HostRulesContext, "registry" | "error" | "secretField" | "secretTemplate"> & {
+    cluster: { name: string; profiles: Profiles; /** Capabilities its Fleet profiles provide, and which: they count for requires and conflicts. */ fleet?: Record<string, string[]> };
+}): void {
     const { cluster, registry } = ctx;
     const caps = clusterCapabilities(registry, cluster.profiles);
+    for (const [cap, names] of Object.entries(cluster.fleet ?? {})) caps.set(cap, [...(caps.get(cap) ?? []), ...names.map(n => `Fleet profile ${n}`)]);
     const reported = new Set<string>();
     for (const name of activeProfiles(cluster.profiles)) {
         const def = registry[name];
