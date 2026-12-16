@@ -22,9 +22,8 @@ The phases are ordered by what needs the least infrastructure. Each one is usefu
 These change scope, so they are yours. Each phase notes where it waits on one.
 
 1. **Elemental images (phase F):** yes, no, or later. I recommend later, and only if a demo needs it.
-2. **GPU operator on hosts (phase B):** add a ChartProfile next to the existing `gpu-operator`
-   Fleet profile, or replace the Fleet profile? I recommend adding one, so host labs get it and
-   cluster labs keep working.
+2. ~~**GPU operator on hosts (phase B):**~~ Decided: a ChartProfile next to the existing
+   `gpu-operator` Fleet profile (done in B3).
 3. **Second cloud in §18 phase 3 (phase E):** Hetzner as planned, or one the cloud repo already
    covers (exoscale, vultr, evroc)?
 4. **Release process (phase A):** release-please and Conventional Commits for `lab/`, or not.
@@ -96,7 +95,7 @@ devices (`gpu_devices`: a resource name such as `nvidia.com/GA102GL_A10`, and a 
   it does that, so the DGX Spark machine (a `Machine`) keeps working. A `Machine` may need a way to
   declare that it has a GPU, for example `provides: [gpu]` on the document.
 
-**B3. A `gpu-operator` ChartProfile** (waits on decision 2).
+**B3. A `gpu-operator` ChartProfile** ✅ Done (decision 2: next to the Fleet profile; the two refuse to share a cluster). `requires: [kubernetes]` rather than `gpu`: it provides `gpu`. Settings `driver`, `precompiledDriver`, `driverRepository` and `driverVersion` hold the SLES 16 override. Not yet run on a GPU.
 
 - `catalog/charts/gpu-operator.yaml` and `catalog/profiles/gpu-operator.yaml`: `targets: [host,
   cluster]`, `requires: [kubernetes, gpu]`, and a `driver` setting that holds the precompiled-driver

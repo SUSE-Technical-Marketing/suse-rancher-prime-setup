@@ -176,9 +176,12 @@ export function checkHarvesterProfiles(ctx: Pick<HostRulesContext, "registry" | 
 }
 
 /** Check the profiles on a downstream cluster against their rules: as on a host, `kubernetes` being the cluster's. */
-export function checkClusterProfiles(ctx: Pick<HostRulesContext, "registry" | "error" | "secretField" | "secretTemplate"> & { cluster: { name: string; profiles: Profiles } }): void {
+export function checkClusterProfiles(ctx: Pick<HostRulesContext, "registry" | "error" | "secretField" | "secretTemplate"> & {
+    cluster: { name: string; profiles: Profiles; /** Capabilities its Fleet profiles provide, and which: they count for requires and conflicts. */ fleet?: Record<string, string[]> };
+}): void {
     const { cluster, registry } = ctx;
     const caps = clusterCapabilities(registry, cluster.profiles);
+    for (const [cap, names] of Object.entries(cluster.fleet ?? {})) caps.set(cap, [...(caps.get(cap) ?? []), ...names.map(n => `Fleet profile ${n}`)]);
     const reported = new Set<string>();
     for (const name of activeProfiles(cluster.profiles)) {
         const def = registry[name];

@@ -1,0 +1,52 @@
+apiVersion: lab.geeko.me/v1alpha1
+kind: ChartProfile
+metadata:
+  name: gpu-operator
+  description: "NVIDIA GPU Operator on a host's or cluster's NVIDIA GPUs: the nvidia runtime class and the nvidia.com/gpu resource"
+spec:
+  icon: gpu                  # in the lab UI (lucide.dev/icons)
+  # The engine installs it, as the gpu-operator Fleet profile has Fleet install it (apps/ai/nvidia-gpu-operator):
+  # on a host (a GPU machine, a VM with a GPU passed through) or a downstream cluster, without Fleet, and in
+  # the lab's build order, so profiles needing `gpu` (vllm) can wait for it. Not both on one cluster.
+  charts:
+    - chart: gpu-operator
+      namespace: gpu-operator
+      lockedValues:
+        # k3s and RKE2 both run containerd at this socket; the toolkit adds the nvidia runtime to it.
+        toolkit:
+          env:
+            - { name: CONTAINERD_SOCKET, value: /run/k3s/containerd/containerd.sock }
+      values:
+        # false where the OS already has NVIDIA's driver (a DGX); the operator then installs only the rest.
+        driver:
+          enabled: "{{ settings.driver }}"
+          # A driver built ahead for the node's kernel, instead of compiled on the node: the operator pulls
+          # <repository>/driver:<version>-<kernel>-<os>. SLES 16 has none from NVIDIA yet: the AI Factory
+          # cloud repo uses an experimental build (docs/analysis/suse-ai-factory-repos.md).
+          usePrecompiled: "{{ settings.precompiledDriver }}"
+          repository: "{{ settings.driverRepository | optional }}"
+          version: "{{ settings.driverVersion | optional }}"
+  requires: [ kubernetes ]
+  # `'gpu' in target.capabilities`: the opentelemetry profile scrapes its DCGM exporter.
+  provides: [ gpu ]
+  # One GPU operator per host or cluster: also not next to the gpu-operator Fleet profile.
+  conflicts: [ gpu ]
+  settings:
+    type: object
+    properties:
+      driver:
+        type: boolean
+        default: true
+        description: Install NVIDIA's driver; false when the OS already has it
+      precompiledDriver:
+        type: boolean
+        default: false
+        description: Use NVIDIA's precompiled driver image for the node's kernel, where NVIDIA publishes one
+      driverRepository:
+        type: string
+        description: Registry path of the driver images; default NVIDIA's (nvcr.io/nvidia)
+      driverVersion:
+        type: string
+        description: The driver version (a precompiled one is a branch, like 580); default the chart's
+      version: { type: string }
+      values: { type: chartValues }

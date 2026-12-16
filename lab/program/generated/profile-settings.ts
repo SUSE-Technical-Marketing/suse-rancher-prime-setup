@@ -32,6 +32,20 @@ export type CertManagerSettings = {
     values?: Record<string, unknown>;
 };
 
+/** Settings of the `gpu-operator` profile: NVIDIA GPU Operator on a host's or cluster's NVIDIA GPUs: the nvidia runtime class and the nvidia.com/gpu resource */
+export type GpuOperatorSettings = {
+    /** Install NVIDIA's driver; false when the OS already has it */
+    driver: boolean;
+    /** Use NVIDIA's precompiled driver image for the node's kernel, where NVIDIA publishes one */
+    precompiledDriver: boolean;
+    /** Registry path of the driver images; default NVIDIA's (nvcr.io/nvidia) */
+    driverRepository?: string;
+    /** The driver version (a precompiled one is a branch, like 580); default the chart's */
+    driverVersion?: string;
+    version?: string;
+    values?: Record<string, unknown>;
+};
+
 /** Settings of the `harvester-cloud-provider` profile: Harvester cloud provider: LoadBalancer services get an address from the network's Harvester load-balancer pool (instead of ServiceLB) */
 export type HarvesterCloudProviderSettings = {
     version?: string;
@@ -333,6 +347,7 @@ export interface ProfileSettings {
     "ai-demos": AiDemosSettings;
     "ai-factory": AiFactorySettings;
     "cert-manager": CertManagerSettings;
+    "gpu-operator": GpuOperatorSettings;
     "harvester-cloud-provider": HarvesterCloudProviderSettings;
     "harvester-dns-controller": HarvesterDnsControllerSettings;
     "hauler": HaulerSettings;

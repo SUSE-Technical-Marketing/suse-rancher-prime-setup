@@ -199,6 +199,8 @@ export type ResolvedDownstream = {
     fleetOutputs?: Record<string, Record<string, string>>;
     /** What its Fleet profiles provide: their names and `provides` (`gpu`). */
     fleetCapabilities?: string[];
+    /** The same, with the Fleet profiles providing each: its chart profiles' rules see them (one GPU operator). */
+    fleetProviders?: Record<string, string[]>;
 } & ResolvedClusterOfType;
 
 export interface ResolvedLab {

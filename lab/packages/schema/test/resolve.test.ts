@@ -1091,9 +1091,26 @@ ${catalog}`;
         expect((cert.object.spec as { dnsNames: string[] }).dnsNames).toEqual(["*.apps.lab.geeko.me", "apps.lab.geeko.me"]);
     });
 
+    it("installs the GPU operator as a ChartProfile: the cluster provides gpu, the driver as set", () => {
+        const result = load(lab("    profiles: { gpu-operator: { driver: false } }"));
+        expect(errors(result)).toEqual([]);
+        const entry = result.lab!.downstream[0].chartProfiles!.chartValues["gpu-operator"].entries[0];
+        expect(entry.values).toEqual({ driver: { enabled: false, usePrecompiled: false } });
+        expect(entry.lockedValues).toEqual({ toolkit: { env: [{ name: "CONTAINERD_SOCKET", value: "/run/k3s/containerd/containerd.sock" }] } });
+        const pinned = load(lab("    profiles: { gpu-operator: { precompiledDriver: true, driverRepository: registry.example.com/nvidia, driverVersion: \"580\" } }"));
+        expect(pinned.lab!.downstream[0].chartProfiles!.chartValues["gpu-operator"].entries[0].values)
+            .toEqual({ driver: { enabled: true, usePrecompiled: true, repository: "registry.example.com/nvidia", version: "580" } });
+    });
+
+    it("doesn't install the GPU operator twice: not with the gpu-operator Fleet profile", () => {
+        expect(errors(load(lab("    fleetProfiles: { gpu-operator: {} }\n    profiles: { gpu-operator: {} }")))).toEqual([
+            "downstream.apps.profiles: Fleet profile gpu-operator and gpu-operator can't run on the same cluster",
+        ]);
+    });
+
     it("takes only ChartProfiles, with their rules, on a cluster", () => {
         expect(errors(load(lab("    profiles: { k3s: {}, storage: {}, nope: {}, ai-factory: { applicationCollection: \"{{ secrets.a }}\", suseRegistry: \"{{ secrets.s }}\" } }")))).toEqual([
-            expect.stringMatching(/^downstream\.apps\.profiles\.k3s: is a Profile for lab hosts .*a downstream cluster takes: ai-demos, ai-factory, cert-manager, hauler-chart, keycloak, landlock, metallb, open-webui, opentelemetry, outrider, sprouter, suse-observability-agent, traefik, vllm$/),
+            expect.stringMatching(/^downstream\.apps\.profiles\.k3s: is a Profile for lab hosts .*a downstream cluster takes: ai-demos, ai-factory, cert-manager, gpu-operator, hauler-chart, keycloak, landlock, metallb, open-webui, opentelemetry, outrider, sprouter, suse-observability-agent, traefik, vllm$/),
             "downstream.apps.profiles.storage: is a Fleet profile: list it under fleetProfiles",
             expect.stringMatching(/^downstream\.apps\.profiles\.nope: unknown profile "nope"/),
             expect.stringMatching(/^downstream\.apps\.profiles\.ai-factory: needs rancher .*on the same cluster$/),
@@ -1335,7 +1352,7 @@ hosts:
   vm: { on: hv-north, os: leap-16, cpu: 2, memory: 4Gi, disk: 20Gi, profiles: { nope: {}, k3s: { versoin: x }, hauler: { port: 70000 } } }
 `);
         expect(errors(result)).toEqual([
-            'hosts.vm.profiles: unknown profile "nope"; known: ai-demos, ai-factory, cert-manager, harvester-cloud-provider, harvester-dns-controller, hauler, hauler-chart, k3s, keycloak, landlock, metallb, mlm-client, mlm-server, open-webui, opentelemetry, outrider, public-ingress, rancher, rancher-sso, rke2, sprouter, suse-observability-agent, traefik, vllm',
+            'hosts.vm.profiles: unknown profile "nope"; known: ai-demos, ai-factory, cert-manager, gpu-operator, harvester-cloud-provider, harvester-dns-controller, hauler, hauler-chart, k3s, keycloak, landlock, metallb, mlm-client, mlm-server, open-webui, opentelemetry, outrider, public-ingress, rancher, rancher-sso, rke2, sprouter, suse-observability-agent, traefik, vllm',
             'hosts.vm.profiles.k3s.versoin: unknown field "versoin"',
             "hosts.vm.profiles.hauler.port: Too big: expected number to be <=65535",
         ]);
